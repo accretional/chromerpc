@@ -6,8 +6,10 @@ package cdpclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -88,14 +90,41 @@ type Client struct {
 	OnReconnect func(ctx context.Context, c *Client) error
 }
 
+// browserDialError preserves the original error for callers without printing the
+// browser endpoint, which may contain credentials in its path or query.
+type browserDialError struct {
+	message string
+	cause   error
+}
+
+func (e *browserDialError) Error() string { return e.message }
+func (e *browserDialError) Unwrap() error { return e.cause }
+
+func dialBrowser(ctx context.Context, endpoint string) (*websocket.Conn, error) {
+	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	conn, response, err := dialer.DialContext(ctx, endpoint, nil)
+	if err == nil {
+		return conn, nil
+	}
+
+	message := "could not open the browser WebSocket; check the endpoint and network"
+	var netErr net.Error
+	switch {
+	case response != nil:
+		message = fmt.Sprintf("browser WebSocket handshake failed (HTTP %d)", response.StatusCode)
+	case errors.Is(err, context.Canceled):
+		message = "browser WebSocket connection canceled"
+	case errors.As(err, &netErr) && netErr.Timeout():
+		message = "browser WebSocket connection timed out"
+	}
+	return nil, &browserDialError{message: message, cause: err}
+}
+
 // Dial connects to a CDP WebSocket endpoint.
 func Dial(ctx context.Context, wsURL string) (*Client, error) {
-	dialer := websocket.Dialer{
-		HandshakeTimeout: 10 * time.Second,
-	}
-	conn, _, err := dialer.DialContext(ctx, wsURL, nil)
+	conn, err := dialBrowser(ctx, wsURL)
 	if err != nil {
-		return nil, fmt.Errorf("cdpclient: dial %s: %w", wsURL, err)
+		return nil, fmt.Errorf("cdpclient: %w", err)
 	}
 
 	ready := make(chan struct{})
@@ -431,13 +460,10 @@ func (c *Client) reconnectLoop() {
 			return
 		}
 
-		log.Printf("cdpclient: reconnecting to %s (backoff %v)...", c.wsURL, backoff)
+		log.Printf("cdpclient: reconnecting to browser (backoff %v)...", backoff)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		dialer := websocket.Dialer{
-			HandshakeTimeout: 10 * time.Second,
-		}
-		conn, _, err := dialer.DialContext(ctx, c.wsURL, nil)
+		conn, err := dialBrowser(ctx, c.wsURL)
 		cancel()
 
 		if err != nil {
@@ -459,7 +485,7 @@ func (c *Client) reconnectLoop() {
 		c.conn = conn
 		c.connMu.Unlock()
 
-		log.Printf("cdpclient: reconnected to %s", c.wsURL)
+		log.Print("cdpclient: reconnected to browser")
 
 		// Call the reconnect callback to re-establish sessions.
 		if c.OnReconnect != nil {
