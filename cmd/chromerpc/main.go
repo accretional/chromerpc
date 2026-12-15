@@ -4,7 +4,7 @@
 //
 //	chromerpc [flags]
 //	  -addr                   gRPC listen address (default: :$PORT, else :50051)
-//	  -ws-url                 Connect to existing CDP WebSocket URL (skip Chrome launch)
+//	  -ws-url                 Connect to existing CDP WebSocket URL (skip Chrome launch; defaults to CHROMERPC_CDP_URL when set)
 //	  -chrome                 Path to Chrome/Chromium binary
 //	  -headless               Run Chrome in headless mode (default true)
 //	  -port                   Chrome remote debugging port (0=auto, default 0)
@@ -156,6 +156,9 @@ func main() {
 	poolSize := flag.Int("pool-size", 1, "Interactive mode: number of pre-warmed Chrome processes. 1 = single Chrome (deploy concurrency=1); N>1 = pool (deploy concurrency<=N).")
 	noTmpCleanup := flag.Bool("no-tmp-cleanup", false, "Leave per-process Chrome temp dirs on disk (local debugging only; on servers they live in tmpfs and would grow instance memory).")
 	flag.Parse()
+	if *wsURL == "" {
+		*wsURL = os.Getenv("CHROMERPC_CDP_URL")
+	}
 
 	// Resolve the listen address. Cloud Run (and similar platforms) inject the
 	// port to listen on via the PORT env var; honor it when -addr is not set.

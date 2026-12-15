@@ -43,7 +43,7 @@ Or connect to an existing Chrome instance with remote debugging enabled:
 WS_URL=$(curl -s http://127.0.0.1:9222/json/version | python3 -c \
   "import sys,json; print(json.load(sys.stdin)['webSocketDebuggerUrl'])")
 
-./bin/chromerpc --ws-url "$WS_URL" --port 50051
+./bin/chromerpc --ws-url "$WS_URL" --addr 127.0.0.1:50051
 ```
 
 2. Write an automation file (`my_automation.textproto`):
@@ -206,20 +206,39 @@ See the [`automations/`](automations/) directory for ready-to-use text proto fil
 
 ### Connecting to an Existing Chrome
 
-For sites with bot detection, you can connect to a real (non-headless) Chrome instance:
+Use the browser-level WebSocket URL when Chrome is already running and you have
+permission to control it. For local Chrome, start a separate profile and query
+its loopback discovery endpoint:
 
 ```bash
-# Launch Chrome with remote debugging
 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
-  --remote-debugging-port=9222 &
+  --user-data-dir="$HOME/.chromerpc-profile" --remote-debugging-port=9222 &
 
-# Connect chromerpc to it
-WS_URL=$(curl -s http://127.0.0.1:9222/json/version | python3 -c \
+WS_URL=$(curl -fsS http://127.0.0.1:9222/json/version | python3 -c \
   "import sys,json; print(json.load(sys.stdin)['webSocketDebuggerUrl'])")
-./bin/chromerpc --ws-url "$WS_URL"
+./bin/chromerpc --ws-url "$WS_URL" --addr 127.0.0.1:50051
 ```
 
-The server includes `--disable-blink-features=AutomationControlled` by default and supports `--user-agent` overrides.
+If a host already issues a browser-level `wss://` URL, use it directly without
+querying `/json/version`. Inject the URL as `CHROMERPC_CDP_URL` with your secret
+configuration and start ChromeRPC on loopback:
+
+```bash
+./bin/chromerpc --addr 127.0.0.1:50051
+```
+
+A nonempty `--ws-url` overrides the environment value. Keep a credential-bearing
+URL out of command arguments and shared logs. For example, a
+[Cloudbrowser virtual browser](https://cloudbrowser.tv/virtual-browser#virtual-browser-automation)
+can issue a scoped CDP URL for a prepared browser.
+
+To check the connection, call `cdp.browser.BrowserService/GetVersion` on loopback.
+Use `cdp.target.TargetService/GetTargets` to confirm a prepared tab is still
+present. Stopping ChromeRPC disconnects the bridge. The browser's owner still
+controls whether the browser runs and whether the endpoint remains valid.
+Restart ChromeRPC with the same URL to attach again while the browser is running
+and the URL is valid. Interactive mode has its own Chrome lifecycle and
+does not use the external endpoint.
 
 ## Low-Level CDP Interface (all domains)
 
